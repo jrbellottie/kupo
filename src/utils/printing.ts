@@ -1,4 +1,4 @@
-import { desynthSuccessPct, synthSuccessPct } from "./craftingSkillup";
+import { desynthSuccessPct, desynthYieldDistribution, synthSuccessPct } from "./craftingSkillup";
 
 export const PRINT_CRAFTS = ["Woodworking", "Smithing", "Goldsmithing", "Clothcraft", "Leathercraft", "Bonecraft", "Alchemy", "Cooking"];
 export const HQ_GAPS = [0, 11, 31, 51];
@@ -49,7 +49,7 @@ export function printingChances(recipe: PrintRecipe, settings: PrintSettings, ti
   const success = skillSuccess.reduce((chance, value) => chance * value, 1);
   const hq = desynth ? clamp(settings.desynthHqRate ?? 60, 0, 80) / 100
     : tier < 0 ? 0 : clamp(settings.hqRates[tier] ?? DEFAULT_HQ_RATES[tier], 0, 80) / 100;
-  const distribution = desynth ? [1 - hq, hq / 2, hq / 3, hq / 6]
+  const distribution = desynth ? desynthYieldDistribution(hq)
     : tier <= 0 ? [1 - hq, hq, 0, 0] : tier === 1 ? [1 - hq, hq * 0.75, hq * 0.25, 0] : [1 - hq, hq * 0.75, hq * 0.1875, hq * 0.0625];
   return { eligible, requirements, limitingGap, tier, success, skillSuccess, hq, distribution };
 }

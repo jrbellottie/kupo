@@ -81,10 +81,10 @@ Browse an offline monster reference with combat statistics and behavior for ToAU
 Find two- and three-step skillchain combinations for your chosen weapons and weapon skills.
 
 ### 🔨 Crafting
-Browse era-appropriate recipes and guild-point items, plan a crafting skill-up path, or compare selling prices, locations, stock capacity, and opening countdowns with reminders across all nine guilds.
+Browse era-appropriate recipes and guild-point items, estimate skill-up materials with recovered ingredients reused in craft-desynthesis loops, or compare selling prices, locations, stock capacity, and opening countdowns with reminders across all nine guilds.
 
 ### Profits
-Compare crafting and desynthesis returns, explore ingredient chains, estimate quantities from a target or available materials, and manage a shared local price book.
+Compare crafting and desynthesis returns, estimate quantities for regular or HQ-only targets, and expand ingredient breakdowns to plan crafting from scratch, alongside a shared local price book.
 
 ### 📜 Quests
 Browse era-focused quests and missions with requirements, rewards, and available walkthroughs, supported by linked maps.

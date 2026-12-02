@@ -5,7 +5,7 @@ import { CollapsibleSection, useTableViewportHeight } from "./ScreenControls";
 import recipesData from "./data/recipes.json";
 import { loadJson, saveJson } from "./utils/storage";
 import { craftSkillupStats } from "./utils/craftingSkillup";
-import { estimateCraftMaterials } from "./utils/craftMaterialEstimate";
+import { estimateCraftMaterials, isCraftDesynthPair } from "./utils/craftMaterialEstimate";
 import { CraftingLevels } from "./ProfitControls";
 import { createPrintingChain, type ChainNode } from "./utils/printingChain";
 import { printItem, printItemKey } from "./utils/printingData";
@@ -919,7 +919,7 @@ export default function CraftingTab(timerControls: GuildTimerControls) {
 
   const calculatorRecipe = calculatorOptions.find((recipe) => String(recipe.id) === calcRecipeId);
   const calculatorDesynth = calculatorRecipe
-    ? eraFiltered.find((recipe) => recipe.d === 1 && recipe.craft === calculatorRecipe.craft && recipe.ing[0]?.n === calculatorRecipe.res.n) ?? null
+    ? eraFiltered.find((recipe) => isCraftDesynthPair(calculatorRecipe, recipe)) ?? null
     : null;
   const calcTargetTenths = calcTarget.trim() === "" ? null : parseSkillTenths(calcTarget);
   const calculatorEstimate = useMemo(() => calculatorRecipe && calcSkillTenths !== null && calcTargetTenths !== null
@@ -1255,7 +1255,7 @@ export default function CraftingTab(timerControls: GuildTimerControls) {
             <div style={{ marginTop: 8, ...styles.sub }}>
               Expected material totals account for skill-up chances and gains changing at each tenth of skill, synth breaks,
               support, recipe sub-craft checks, and the app’s break-loss rule. Main recipe sub-craft requirements are assumed
-              sufficient. Desynthesis recovery is not credited because recipe data lists possible yields but not their probabilities.
+              sufficient. Craft → desynth loops subtract expected returns of matching ingredients from the shopping totals.
             </div>
             <details className="printing-tab" style={{ marginTop: 10 }}>
               <summary style={{ cursor: "pointer", color: "#ccc" }}>Craft levels for ingredient crafts</summary>
@@ -1416,7 +1416,7 @@ export default function CraftingTab(timerControls: GuildTimerControls) {
                   Break chance and skill-up rate are recalculated as skill rises.
                 </div>
                 <div>
-                  <strong>Materials to prepare (rounded up)</strong>
+                  <strong>{calcLoop && calculatorDesynth ? "Materials to buy or prepare after reuse (rounded up)" : "Materials to prepare (rounded up)"}</strong>
                   {calculatorEstimate.materials.length ? (
                     <ul style={{ margin: "6px 0 0", paddingLeft: 22 }}>
                       {calculatorEstimate.materials
@@ -1430,6 +1430,16 @@ export default function CraftingTab(timerControls: GuildTimerControls) {
                     </ul>
                   ) : <div style={styles.sub}>No materials needed.</div>}
                 </div>
+                {calculatorEstimate.reusedMaterials.length > 0 && (
+                  <div>
+                    <strong>Expected recovered ingredients reused</strong>
+                    <ul style={{ margin: "6px 0 0", paddingLeft: 22 }}>
+                      {calculatorEstimate.reusedMaterials.map((material) => (
+                        <li key={material.name}>{material.name}: about {material.quantity.toFixed(2)}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
                 {ingredientBreakdowns.length > 0 && (
                   <details>
                     <summary style={{ cursor: "pointer", color: "#ccc" }}>Crafting breakdown for ingredients</summary>
@@ -1488,14 +1498,16 @@ export default function CraftingTab(timerControls: GuildTimerControls) {
                     The loop uses about {calculatorEstimate.desynthInputs.toFixed(2)} crafted{" "}
                     {calculatorRecipe.res.n} as desynth inputs per run. Possible desynth yields:{" "}
                     {[calculatorDesynth.res, ...calculatorDesynth.hq].map((item) => item.n).filter((name, index, names) => names.indexOf(name) === index).join(", ")}.
-                    Yield probabilities are not in the recipe data, so recovered ingredients are not subtracted from these gross totals.
+                    {" "}Recovery uses the desynth success chance at each skill and NQ/HQ1/HQ2/HQ3 yield shares of
+                    40%/30%/20%/10%. Only matching ingredients returned before the target is reached reduce the totals;
+                    other outputs are not converted into ingredients. Enough materials for the first craft are retained.
                   </div>
                 )}
                 <div style={styles.sub}>
                   Estimates are expected values, not guarantees. They include stochastic skill-up gains, success and break
                   outcomes, and the modeled material loss on breaks. Sub-craft skill is assumed sufficient. The loop
-                  assumes the selected recipe’s base result is desynthesized after each successful craft; HQ output paths
-                  and recovered materials are not modeled.
+                  assumes the selected recipe’s base result is desynthesized after each successful craft; craft HQ output paths
+                  are not modeled. Recovered ingredients are reused as you go, so bad luck may require extra purchases.
                 </div>
               </>
             )}

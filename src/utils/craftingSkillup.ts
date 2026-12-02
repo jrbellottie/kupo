@@ -67,6 +67,11 @@ export function desynthSuccessPct(gap: number, bonus = 0): number {
   return clamp(rate + bonus, 0, 100);
 }
 
+/** NQ/HQ1/HQ2/HQ3 shares conditional on successful desynthesis. */
+export function desynthYieldDistribution(hq = 0.6): number[] {
+  return [1 - hq, hq / 2, hq / 3, hq / 6];
+}
+
 /** Era flat skill-up chance: 60% below skill 50.0, 25% at 50.0 and above. */
 export function eraSkillupChance(skillTenths: number): number {
   return skillTenths < 500 ? 0.6 : 0.25;

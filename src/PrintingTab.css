@@ -122,6 +122,9 @@
 .print-quantity-summary span { color: #aaa; font-size: 12px; }
 .print-quantity-summary strong { color: #e6c17a; font-size: 20px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .print-quantity-materials { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.print-quantity-leaf { display: flex; align-items: center; gap: 10px; padding: 12px 4px 4px; }
+.print-quantity-leaf > span:last-child { margin-left: auto; text-align: right; max-width: 42%; overflow-wrap: anywhere; }
+.printing-tab .print-quantity-terminal { padding: 0 4px 12px; margin: 0; }
 .print-metric-note { color: #a9b8ad; font-size: 12px; margin: 8px 0 16px; }
 .print-result-strip { display: flex; flex-wrap: wrap; gap: 10px 24px; padding: 10px 0; font-size: 12px; color: #aaa; }
 .print-result-strip strong { color: #ddd; font-weight: 500; }

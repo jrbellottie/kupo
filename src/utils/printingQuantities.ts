@@ -1,11 +1,37 @@
 import { printingEstimate, type PrintRecipe, type PrintSettings } from "./printing";
+import type { ChainNode } from "./printingChain";
 
 export const PRINT_QUANTITY_SECONDS_PER_SYNTH = 22;
 export type PrintQuantityInput = { key: string; name: string; perAttempt: number; crystal: boolean };
 export type PrintQuantityOutput = { key: string; name: string; perAttempt: number };
 export type PrintQuantityPlan = { eligible: boolean; success: number; inputs: PrintQuantityInput[]; outputs: PrintQuantityOutput[] };
+export type PrintQuantityMaterial = {
+  node: ChainNode;
+  perAttempt: number;
+  quantity: number | null;
+  attempts: number | null;
+  children: PrintQuantityMaterial[];
+};
 
-export function printingQuantityPlan(recipe: PrintRecipe, settings: PrintSettings, itemKey: (name: string) => string): PrintQuantityPlan {
+export function printingQuantityBreakdown(sources: { node: ChainNode; quantity: number }[], attempts: number | null) {
+  const baseMaterials = new Map<string, { key: string; name: string; quantity: number | null }>();
+  const expand = (source: { node: ChainNode; quantity: number }, parentAttempts: number | null): PrintQuantityMaterial => {
+    const { node } = source;
+    const quantity = parentAttempts === null ? null : source.quantity * parentAttempts;
+    const synths = node.recipe && quantity !== null ? printAttemptsForOutput(quantity, node.yield) : null;
+    const children = node.children.map((child) => expand(child, synths));
+    if (!children.length) {
+      const previous = baseMaterials.get(node.key);
+      baseMaterials.set(node.key, { key: node.key, name: node.name,
+        quantity: quantity === null || previous?.quantity === null ? null : (previous?.quantity ?? 0) + quantity });
+    }
+    return { node, perAttempt: source.quantity, quantity, attempts: synths, children };
+  };
+  const materials = sources.map((source) => expand(source, attempts));
+  return { materials, baseMaterials: [...baseMaterials.values()] };
+}
+
+export function printingQuantityPlan(recipe: PrintRecipe, settings: PrintSettings, itemKey: (name: string) => string, hqOnly = false): PrintQuantityPlan {
   const estimate = printingEstimate(recipe, settings, () => null, () => 0);
   const inputs = new Map<string, PrintQuantityInput>();
   for (const input of estimate.inputs) {
@@ -19,8 +45,8 @@ export function printingQuantityPlan(recipe: PrintRecipe, settings: PrintSetting
     });
   }
   const outputs = new Map<string, PrintQuantityOutput>();
-  for (const outcome of estimate.outcomes) {
-    if (outcome.probability <= 0) continue;
+  for (const outcome of hqOnly ? estimate.outcomes.slice(1) : estimate.outcomes) {
+    if (!hqOnly && outcome.probability <= 0) continue;
     const key = itemKey(outcome.n);
     const existing = outputs.get(key);
     outputs.set(key, {

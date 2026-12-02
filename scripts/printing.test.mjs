@@ -17,7 +17,7 @@ const { createPrintingPlanner } = await import(`data:text/javascript;base64,${Bu
 const tiersBundle = buildSync({ entryPoints: [fileURLToPath(new URL("../src/utils/printingTiers.ts", import.meta.url))], bundle: true, write: false, platform: "node", format: "esm" });
 const { reachablePrintTiers, printOutcomeSkillRequirements, printTierComparisons, selectPrintTier } = await import(`data:text/javascript;base64,${Buffer.from(tiersBundle.outputFiles[0].text).toString("base64")}`);
 const quantitiesBundle = buildSync({ entryPoints: [fileURLToPath(new URL("../src/utils/printingQuantities.ts", import.meta.url))], bundle: true, write: false, platform: "node", format: "esm" });
-const { printingQuantityPlan, printAttemptsForOutput, printAttemptsFromMaterials, printQuantityDurationSeconds, printQuantityFromStacks, printQuantityStacks, printQuantityStacksToBuy } = await import(`data:text/javascript;base64,${Buffer.from(quantitiesBundle.outputFiles[0].text).toString("base64")}`);
+const { printingQuantityPlan, printingQuantityBreakdown, printAttemptsForOutput, printAttemptsFromMaterials, printQuantityDurationSeconds, printQuantityFromStacks, printQuantityStacks, printQuantityStacksToBuy } = await import(`data:text/javascript;base64,${Buffer.from(quantitiesBundle.outputFiles[0].text).toString("base64")}`);
 const lumber = { ...recipe, id: 20, lvl: 1, ing: [{ n: "Log", q: 1 }], res: { n: "Lumber", q: 1 }, hq: [2, 3, 4].map((q) => ({ n: "Lumber", q })) };
 const pole = { ...recipe, id: 21, lvl: 60, ing: [{ n: "Lumber", q: 2 }], res: { n: "Pole", q: 1 }, hq: [1, 1, 1].map((q) => ({ n: "Pole", q })) };
 
@@ -46,6 +46,99 @@ test("quantity plans estimate attempts for target output and expected output fro
   assert.equal(printQuantityFromStacks(2, 12), 24);
   assert.equal(printAttemptsFromMaterials(plan.inputs, { "elm log": 200, "wind crystal": 100 }), 100);
   assert.equal(printAttemptsFromMaterials(plan.inputs, { "elm log": 194, "wind crystal": 100 }), 99);
+});
+
+test("quantity breakdowns round every crafting stage and combine all base materials and crystals", () => {
+  const quantitySettings = restorePrintSettings({ skillMode: "at-cap", lossMode: "fixed", lossPct: 100, lossDefaultVersion: 1, hqRates: [0, 0, 0, 0] });
+  const log = { ...lumber, id: 22, ing: [{ n: "Twig", q: 2 }], res: { n: "Log", q: 3 }, hq: [] };
+  const chain = createPrintingChain([pole, lumber, log], quantitySettings, () => null, () => 0, key);
+  const sources = [...chain.estimate(pole).sources, { node: chain.resolve("Twig"), quantity: 1 }];
+  const result = printingQuantityBreakdown(sources, 3);
+  const material = result.materials[0];
+  assert.equal(material.quantity, 6);
+  assert.equal(material.attempts, 7);
+  assert.equal(material.children[0].quantity, 7);
+  assert.equal(material.children[0].attempts, 3);
+  assert.equal(material.children[0].children[0].quantity, 6);
+  assert.equal(result.baseMaterials.find((entry) => entry.name === "Wind Crystal").quantity, 13);
+  assert.equal(result.baseMaterials.find((entry) => entry.name === "Twig").quantity, 9);
+  assert.ok(!result.baseMaterials.some((entry) => ["Log", "Lumber"].includes(entry.name)));
+  assert.ok(printingQuantityBreakdown(sources, 0).baseMaterials.every((entry) => entry.quantity === 0));
+  assert.ok(printingQuantityBreakdown(sources, null).baseMaterials.every((entry) => entry.quantity === null));
+});
+
+test("HQ-only quantity targets exclude NQ even for identical items and scale material requirements", () => {
+  const quantitySettings = restorePrintSettings({ skillMode: "at-cap", hqRates: [25, 25, 25, 25] });
+  const normal = printingQuantityPlan(recipe, quantitySettings, key);
+  const hq = printingQuantityPlan(recipe, quantitySettings, key, true);
+  close(normal.outputs[0].perAttempt, 0.95 * (0.75 + 0.25 * 2));
+  close(hq.outputs[0].perAttempt, 0.95 * 0.25 * 2);
+  assert.deepEqual(normal.inputs, hq.inputs);
+  assert.equal(printAttemptsForOutput(10, hq.outputs[0].perAttempt), 22);
+  const chain = createPrintingChain([recipe], quantitySettings, () => null, () => 0, key);
+  const result = printingQuantityBreakdown(chain.estimate(recipe).sources, 22);
+  assert.equal(result.baseMaterials.find((entry) => entry.key === "wind crystal").quantity, 22);
+  close(result.baseMaterials.find((entry) => entry.key === "elm log").quantity, 22 * 2 * 0.975);
+  const materialsAttempts = printAttemptsFromMaterials(hq.inputs, { "elm log": 195, "wind crystal": 100 });
+  assert.equal(materialsAttempts, 100);
+  close(hq.outputs[0].perAttempt * materialsAttempts, 47.5);
+});
+
+test("HQ-only quantity targets expose distinct HQ versions including unreachable outcomes", () => {
+  const upgraded = { ...recipe, hq: [{ n: "Output +1", q: 1 }, { n: "Output +2", q: 1 }, { n: "Output +3", q: 2 }] };
+  const plan = printingQuantityPlan(upgraded, { ...settings, hqRates: [50, 50, 50, 50] }, key, true);
+  assert.deepEqual(plan.outputs.map((output) => output.name), ["Output +1", "Output +2", "Output +3"]);
+  close(plan.outputs[0].perAttempt, 0.95 * 0.5 * 0.75);
+  close(plan.outputs[1].perAttempt, 0.95 * 0.5 * 0.1875);
+  close(plan.outputs[2].perAttempt, 0.95 * 0.5 * 0.0625 * 2);
+  const unavailable = printingQuantityPlan(upgraded, { ...settings, hqRates: [0, 0, 0, 0] }, key, true);
+  assert.equal(unavailable.outputs.length, 3);
+  assert.ok(unavailable.outputs.every((output) => output.perAttempt === 0));
+  assert.equal(printAttemptsForOutput(10, unavailable.outputs[0].perAttempt), null);
+  assert.equal(printAttemptsForOutput(0, unavailable.outputs[0].perAttempt), 0);
+});
+
+test("quantity breakdowns use matching HQ yields and expose unavailable and circular stages", () => {
+  const quantitySettings = restorePrintSettings({ skillMode: "at-cap", hqRates: [50, 50, 50, 50] });
+  const hqRecipe = { ...lumber, hq: [2, 3, 4].map((q) => ({ n: "HQ Lumber", q })) };
+  const chain = createPrintingChain([hqRecipe], quantitySettings, () => null, () => 0, key);
+  const result = printingQuantityBreakdown([{ node: chain.resolve("HQ Lumber"), quantity: 1 }], 10);
+  close(result.materials[0].node.yield, 0.95);
+  assert.equal(result.materials[0].attempts, 11);
+  close(result.materials[0].children[0].quantity, 11 * 0.975);
+  const unavailable = createPrintingChain([hqRecipe], { ...quantitySettings, hqRates: [0, 0, 0, 0] }, () => null, () => 0, key);
+  const missing = printingQuantityBreakdown([{ node: unavailable.resolve("HQ Lumber"), quantity: 1 }], 10);
+  assert.match(missing.materials[0].node.issue, /unavailable/);
+  assert.equal(missing.materials[0].attempts, null);
+  assert.ok(missing.baseMaterials.every((entry) => entry.quantity === null));
+  const cycleRecipe = { ...lumber, ing: [{ n: "Lumber", q: 1 }] };
+  const cycle = createPrintingChain([cycleRecipe], quantitySettings, () => null, () => 0, key);
+  const circular = printingQuantityBreakdown([{ node: cycle.resolve("Lumber"), quantity: 1 }], 10);
+  assert.match(circular.materials[0].children[0].node.issue, /Circular ingredient chain/);
+  assert.equal(circular.materials[0].children[0].children.length, 0);
+});
+
+test("quantity breakdowns follow wool cloth through thread and wool to skins across crafts", () => {
+  const recipes = createRequire(import.meta.url)("../src/data/recipes.json");
+  const quantitySettings = restorePrintSettings({ skillMode: "at-cap", lossMode: "fixed", lossPct: 100, lossDefaultVersion: 1, hqRates: [0, 0, 0, 0] });
+  const itemKey = (name) => name.toLowerCase().replace(/^(square of |spool of |clump of )/, "");
+  const selected = recipes.filter((entry) => [31525, 31517, 40012].includes(entry.id));
+  const chain = createPrintingChain(selected, quantitySettings, () => null, () => 0, itemKey);
+  const result = printingQuantityBreakdown([{ node: chain.resolve("Square of Wool Cloth"), quantity: 1 }], 10);
+  const cloth = result.materials[0];
+  assert.equal(cloth.node.recipe.id, 31525);
+  assert.equal(cloth.attempts, 11);
+  const thread = cloth.children.find((child) => child.node.key === "wool thread");
+  assert.equal(thread.quantity, 33);
+  assert.equal(thread.attempts, 35);
+  const wool = thread.children.find((child) => child.node.key === "sheep wool");
+  assert.equal(wool.quantity, 70);
+  assert.equal(wool.attempts, 74);
+  assert.equal(result.baseMaterials.find((entry) => entry.key === "sheepskin").quantity, 148);
+  const purchased = createPrintingChain(selected, quantitySettings, () => null, () => 0, itemKey, { "sheep wool": "buy" });
+  const stopped = printingQuantityBreakdown([{ node: purchased.resolve("Wool Cloth"), quantity: 1 }], 10);
+  assert.equal(stopped.baseMaterials.find((entry) => entry.key === "sheep wool").quantity, 70);
+  assert.ok(!stopped.baseMaterials.some((entry) => entry.key === "sheepskin"));
 });
 
 test("available final recipes remain discoverable when an ingredient recipe exceeds subcraft skill", () => {
@@ -680,6 +773,37 @@ test("Profits renders recipe alternatives, nested groups and per-item/per-stack 
   const shiheiQuantities = render();
   assert.match(shiheiQuantities, /aria-label="Desired Shihei items"[^>]*value="2376"/);
   assert.match(shiheiQuantities, /aria-label="Desired stacks \(99 each\)"[^>]*value="24"/);
+  assert.match(shiheiQuantities, /<input type="checkbox"\/> HQ output only/);
+  storage.set("kupo.profits.quantities.v1", JSON.stringify({ query: "Shihei", desired: 2376, mode: "target", hqOnly: true }));
+  const hqQuantities = render();
+  assert.match(hqQuantities, /<input type="checkbox" checked=""\/> HQ output only/);
+  assert.match(hqQuantities, /aria-label="Desired HQ Shihei items"[^>]*value="2376"/);
+  assert.match(hqQuantities, /Expected HQ Shihei output/);
+  assert.match(hqQuantities, /excluding NQ results/);
+  storage.set("kupo.profits.quantities.v1", JSON.stringify({ query: "Onyx", selected: 20546, desired: 10, mode: "target", hqOnly: true, targetOutput: printItemKey("Painite") }));
+  const hqVersions = render();
+  assert.match(hqVersions, /aria-label="Quantity target output"/);
+  assert.match(hqVersions, /aria-label="Desired HQ Painite items"/);
+  storage.set("kupo.profits.quantities.v1", JSON.stringify({ query: "Wool Cloth", craft: "Clothcraft", selected: 31525, desired: 10, mode: "target", sources: { [printItemKey("Wool Thread")]: 31517 } }));
+  const woolQuantities = render();
+  assert.match(woolQuantities, /<details class="print-ingredient print-ingredient-color-1" data-item="Spool of Wool Thread"><summary/);
+  assert.match(woolQuantities, /<details class="print-ingredient print-ingredient-color-1" data-item="Clump of Sheep Wool"><summary/);
+  assert.match(woolQuantities, /role="group" aria-label="Materials to make Clump of Sheep Wool"/);
+  assert.match(woolQuantities, /data-item="Sheepskin"/);
+  assert.match(woolQuantities, /Quantity source for Spool of Wool Thread/);
+  assert.match(woolQuantities, /value="31517" selected=""/);
+  assert.match(woolQuantities, /Combined base materials \/ stopped branches/);
+  assert.match(woolQuantities, /Whole items to obtain/);
+  assert.doesNotMatch(woolQuantities, /value="31518"/, "key-item recipes stay filtered out");
+  storage.set("kupo.profits.quantities.v1", JSON.stringify({ query: "Wool Cloth", selected: 31525, desired: 10, mode: "target", keyItems: true, sources: { [printItemKey("Wool Thread")]: 31518 } }));
+  const alternativeQuantities = render();
+  assert.match(alternativeQuantities, /value="31518" selected=""/);
+  assert.match(alternativeQuantities, /data-item="Spindle"/);
+  storage.set("kupo.profits.quantities.v1", JSON.stringify({ query: "Wool Cloth", selected: 31525, mode: "materials", materials: { [printItemKey("Wool Thread")]: 30, [printItemKey("Earth Crystal")]: 10 } }));
+  const availableQuantities = render();
+  assert.match(availableQuantities, /Synth attempts from materials/);
+  assert.match(availableQuantities, /Expected output/);
+  assert.doesNotMatch(availableQuantities, /Expected materials needed/);
   storage.set("kupo.profits.view.v1", JSON.stringify("calculator"));
   for (const id of [60007, 60008, 60009, 60010, 60011, 60012, 60013, 60014, 60037]) {
     assert.ok(html.includes(`value="${id}"`), "saved recipe choices retain their internal IDs");

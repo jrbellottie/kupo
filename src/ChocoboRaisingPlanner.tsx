@@ -895,7 +895,6 @@ export default function ChocoboRaisingPlanner() {
       {allAbilitiesLearned
         && <p className="raising-small">All desired abilities are recorded as learned. The remaining plan follows your final stat targets; mental training may still be needed for Discernment or Receptivity goals, not story preparation.</p>}
       </section>
-      {error && <p role="alert" className="raising-loss">{error}</p>}
     </form>
     <RaisingProgressTracker key={clock.startedAt ?? "new"} tracker={tracker} currentDay={currentDay} canRecord={canComplete}
       careId={view.arrangedCare?.startedAt === clock.startedAt ? view.arrangedCare.days.find(entry => entry.day === currentDay)?.careId : undefined}
@@ -904,8 +903,10 @@ export default function ChocoboRaisingPlanner() {
         ...previous, progress: { ...progress, feedingDone }, calculatedDay: null, calculation: undefined, persistenceError: undefined,
       })))} />
     <div className="raising-controls">
-      <button style={styles.buttonCompact} type="submit" form={formId} disabled={!!error || isCalculating}>{`Calculate plan for day ${currentDay}`}</button>
+      <button style={styles.buttonCompact} type="submit" form={formId} disabled={!!error || isCalculating}
+        aria-describedby={error ? `${formId}-error` : undefined}>{`Calculate plan for day ${currentDay}`}</button>
     </div>
+    {error && <p id={`${formId}-error`} role="alert" className="raising-loss">{error}</p>}
     <hr className="raising-plan-divider" />
     <section aria-label="Calculated chocobo plan" aria-busy={isCalculating}>
     {!plan && <div className="raising-plan-placeholder" style={styles.subCard}>
@@ -917,7 +918,6 @@ export default function ChocoboRaisingPlanner() {
         {calculation?.status === "error"
           ? <p role="alert" className="raising-loss">Unable to calculate the plan: {calculation.message} You can try again.</p>
           : <p>No plan available for the current day and inputs. Calculate a plan for raising day {currentDay} to see your estimated training timeline here.</p>}
-        {error && <p className="raising-small">Before calculating: {error}</p>}
       </>}
       {milestoneInstructions}
     </div>}
