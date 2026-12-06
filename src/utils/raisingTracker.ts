@@ -15,6 +15,7 @@ export type RaisingTracker = {
   exact: boolean;
   knownAbilities: string[];
   initialWorms?: number;
+  recommendedCare?: { day: number; careId: number }[];
   entries: RaisingRecord[];
 };
 const object = (value: unknown): value is Record<string, unknown> =>
@@ -48,6 +49,7 @@ export function validRaisingTrackers(value: unknown): value is RaisingTracker[] 
   if (!Array.isArray(value) || !value.every(tracker => object(tracker)
     && typeof tracker.startedAt === "number" && Number.isFinite(new Date(tracker.startedAt).getTime())
     && day(tracker.day) && validStats(tracker.initial) && typeof tracker.exact === "boolean"
+    && (tracker.recommendedCare === undefined || Array.isArray(tracker.recommendedCare) && tracker.recommendedCare.every(step => object(step) && day(step.day) && RAISING.plans.some(plan => plan.id === step.careId)))
     && (tracker.initialWorms === undefined || typeof tracker.initialWorms === "number" && Number.isSafeInteger(tracker.initialWorms) && tracker.initialWorms >= 0)
     && abilities(tracker.knownAbilities) && Array.isArray(tracker.entries) && tracker.entries.every(validEntry))
     || new Set(value.map(tracker => tracker.startedAt)).size !== value.length) return false;
@@ -91,7 +93,10 @@ export function raisingTrackerState(tracker: RaisingTracker, currentDay: number)
   let wormsFed = tracker.initialWorms ?? 0;
   const warnings = new Set<string>();
   const careDays = new Set<number>();
-  const entries = tracker.entries.map((entry, index) => ({ entry, index }))
+  const overrides = new Set(tracker.entries.filter(entry => entry.kind === "care").map(entry => entry.day));
+  const assumed = (tracker.recommendedCare ?? []).filter(step => step.day > tracker.day && step.day <= currentDay && !overrides.has(step.day))
+    .map((step): RaisingRecord => ({ ...step, kind: "care", result: "unknown" }));
+  const entries = [...assumed, ...tracker.entries].map((entry, index) => ({ entry, index }))
     .sort((a, b) => a.entry.day - b.entry.day || Number(b.entry.kind === "care") - Number(a.entry.kind === "care") || a.index - b.index);
   const reports = Object.fromEntries(STAT_KEYS.map(key => [key, {
     value: tracker.initial[key], exact: tracker.exact, day: tracker.day,
@@ -142,7 +147,7 @@ export function raisingTrackerState(tracker: RaisingTracker, currentDay: number)
     if (!careDays.has(value)) missingCareDays.push(value);
   }
   return {
-    stats, reports, knownAbilities, wormsFed, warnings: [...warnings], missingCareDays,
+    stats, reports, knownAbilities, wormsFed, warnings: [...warnings], missingCareDays, assumed,
     storyDone: tracker.entries.some(entry => entry.day === currentDay && entry.kind === "story"),
     storyAttemptsToday: tracker.entries.filter(entry => entry.day === currentDay && entry.kind === "story").length,
     storyAttempts: Object.fromEntries(RAISING_ABILITIES.map(ability => [

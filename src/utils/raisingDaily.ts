@@ -145,6 +145,19 @@ export function parseSavedRaisingDaily(raw: string): SavedRaisingDaily {
   return value;
 }
 
+export function rememberTrackerCare(tracker: RaisingTracker, saved: Pick<SavedRaisingDaily, "daily" | "arrangedCare">): RaisingTracker {
+  const byDay = new Map(tracker.recommendedCare?.map(step => [step.day, step.careId]));
+  if (saved.daily?.startedAt === tracker.startedAt) {
+    for (const step of saved.daily.days) {
+      if (step.day > saved.daily.plannedDay && step.day > tracker.day) byDay.set(step.day, step.careId);
+    }
+  }
+  if (saved.arrangedCare?.startedAt === tracker.startedAt) {
+    for (const step of saved.arrangedCare.days) if (step.day > tracker.day) byDay.set(step.day, step.careId);
+  }
+  return byDay.size ? { ...tracker, recommendedCare: Array.from(byDay, ([day, careId]) => ({ day, careId })) } : tracker;
+}
+
 export function dailyProgress(progress: DailyProgress | undefined, startedAt: number | null, day: number): DailyProgress {
   return progress?.startedAt === startedAt && progress.day === day ? progress
     : { startedAt, day, feedingDone: false, storyDone: false, careKey: null };

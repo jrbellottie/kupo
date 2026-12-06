@@ -12,7 +12,7 @@ import {
   raisingDayAt, localRaisingStart, parseRaisingStart, type RaisingGoalInput,
   groupTrainingDays, trainingFoodTotals, careAvailableDay,
 } from "./utils/chocoboRaisingPlanner";
-import { RAISING_DAILY_KEY, parseSavedRaisingDaily, dailyProgress, todayCare, tomorrowCare, recordArrangedCare, feedingInputKey, plannerColorGoal, type PlannerForm, type SavedRaisingDaily } from "./utils/raisingDaily";
+import { RAISING_DAILY_KEY, parseSavedRaisingDaily, dailyProgress, todayCare, tomorrowCare, recordArrangedCare, rememberTrackerCare, feedingInputKey, plannerColorGoal, type PlannerForm, type SavedRaisingDaily } from "./utils/raisingDaily";
 import { raisingTrackerState, recordRaisingAction, validRaisingTrackers, type RaisingRecord, type RaisingTracker } from "./utils/raisingTracker";
 import { CHOCOBO_COLORS } from "./utils/chocoboColor";
 import {
@@ -35,6 +35,9 @@ type PlannerView = SavedRaisingDaily & {
   persistenceError?: string;
 };
 const DEFAULTS_VERSION = 1;
+function withRememberedCare(view: PlannerView): PlannerView {
+  return view.trackers?.length ? { ...view, trackers: view.trackers.map(tracker => rememberTrackerCare(tracker, view)) } : view;
+}
 const statInputs = (stats: RaisingStats): StatInputs => ({
   strength: String(stats.strength), endurance: String(stats.endurance),
   discernment: String(stats.discernment), receptivity: String(stats.receptivity),
@@ -133,10 +136,10 @@ export default function ChocoboRaisingPlanner() {
   const formId = useId();
   const [view, setView] = useState<PlannerView>(() => {
     const remembered = peekRestoredTabState<PlannerView>("raising");
-    if (remembered) return restorePlannerView(remembered);
+    if (remembered) return restorePlannerView(withRememberedCare(remembered));
     try {
       const raw = typeof window === "undefined" ? null : localStorage.getItem(RAISING_DAILY_KEY);
-      return restorePlannerView(raw ? { ...parseSavedRaisingDaily(raw), calculatedDay: null } : undefined);
+      return restorePlannerView(raw ? withRememberedCare({ ...parseSavedRaisingDaily(raw), calculatedDay: null }) : undefined);
     } catch (error) {
       console.error("Unable to load the raising checklist.", error);
       return { ...restorePlannerView(), persistenceError: "Unable to load the saved raising data. Verify your reports and care schedule before calculating again." };
@@ -230,11 +233,11 @@ export default function ChocoboRaisingPlanner() {
             ({ day, foodId, foodCount, story, careId, feeding, manualShortWalks })),
         } : previous.daily;
         const recommendedCare = result.status === "success" && daily ? todayCare(daily, currentDay) : null;
-        return {
+        return withRememberedCare({
           ...previous, calculation: result, daily,
           arrangedCare: recommendedCare ? recordArrangedCare(previous.arrangedCare, view.calculatedStart ?? null,
             recommendedCare.firstDay, recommendedCare.lastDay, recommendedCare.careId) : previous.arrangedCare,
-        };
+        });
       });
     };
     try {
@@ -328,8 +331,8 @@ export default function ChocoboRaisingPlanner() {
       knownAbilities: [...form.knownAbilities], initialWorms: number(form.wormsFed ?? "0"), entries: [],
     };
     if (day > currentDay || !validRaisingTrackers([next])) throw new Error("Enter valid starting stats, abilities and a starting-report day before tracking.");
-    saveTracker(next);
-    setDailyNotice("Tracking started. These reports already include that day's care. Record only actions after this starting point.");
+    saveTracker(rememberTrackerCare(next, view));
+    setDailyNotice("Tracking started. Saved care recommendations count automatically after this starting report.");
   });
   const logAction = (entry: RaisingRecord) => trackingChange(() => {
     if (!tracker) throw new Error("Start tracking from your reports first.");
@@ -392,7 +395,7 @@ export default function ChocoboRaisingPlanner() {
       setDailyNotice("Choose a valid activity for tomorrow's scheduled care.");
       return;
     }
-    setView(previous => ({
+    setView(previous => withRememberedCare({
       ...previous, arrangedCare: recordArrangedCare(previous.arrangedCare, clock.startedAt, currentDay + 1, currentDay + 1, careId),
       daily: previous.daily ? { ...previous.daily, feedingInputs: undefined } : undefined,
       calculatedDay: null, calculation: undefined, persistenceError: undefined,
@@ -413,7 +416,7 @@ export default function ChocoboRaisingPlanner() {
     setNow(Date.now());
     setDailyNotice(null);
     const savedTracker = view.trackers?.find(entry => entry.startedAt === startedAt);
-    const savedState = savedTracker ? raisingTrackerState(savedTracker, LAST_RAISING_DAY) : undefined;
+    const savedState = savedTracker ? raisingTrackerState(savedTracker, raisingDayAt(savedTracker.startedAt, Date.now())) : undefined;
     setView(previous => ({
       form: clock.startedAt !== startedAt
         ? {
@@ -564,13 +567,13 @@ export default function ChocoboRaisingPlanner() {
       <h4>How often should I check in?</h4>
       <p><strong>Recommended routine: visit the home stable and check this guide once per raising day</strong> while actively raising the bird. That is one {RAISING.settings.dayLength / 3600}-hour period from egg hand-in, not every Vana'diel day or every hour. You do not need to keep the app open.</p>
       <ol>
-        <li><strong>Read the report, then plan today's remaining actions.</strong> Log completed daily care, including the good or poor result if known; an unknown result uses a labeled estimate. Check health, affection, hunger and the trainer's stat descriptions. Editing a description immediately corrects the running estimate; no confirmation is needed. An unchanged description does not mean no points were gained: reporting the same band keeps the tracked points within it. Do not enter forecast numbers as measured stats or reset the egg hand-in time.</li>
+        <li><strong>Read the report, then plan today's remaining actions.</strong> Saved care counts automatically as each raising day arrives. Correct the activity or result only if needed. Check health, affection, hunger and the trainer's stat descriptions. Editing a description immediately corrects the running estimate; no confirmation is needed. An unchanged description does not mean no points were gained: reporting the same band keeps the tracked points within it. Do not enter forecast numbers as measured stats or reset the egg hand-in time.</li>
         <li><strong>Follow today's table row.</strong> Follow it only if hunger, health, energy and Discernment allow. You can tell a story again the same day if energy remains; the estimate budgets 14 energy per attempt and does not count uncertain success refunds. Check energy after each attempt. Record every completed attempt under Recorded progress; each adds +1 DSC and attempts survive recalculation and app restarts. Finished feeding for today stops further meal recommendations.</li>
         <li><strong>Check the trainer's schedule.</strong> Today's care cell shows any future care block to prepare. For example, on day 20 you can arrange care for day 22 onward; day 21 is already decided. Check what is already scheduled in game and only change future activities if needed. Calculating automatically remembers the recommended Plan 1 block, assuming you set it in game; no confirmation is needed. Correct Tomorrow's locked care if it differs. The app cannot see or change the trainer's schedule, and it does not feed your bird.</li>
       </ol>
       <p><strong>Check again sooner if something changes:</strong> an ability is learned, a stat description changes, illness or hunger prevents a planned action, or you change a goal. You do not need to recalculate after every individual food item; finish the day's routine first unless a change affects what is safe to do next.</p>
       <p><strong>Leaving the app open:</strong> the raising day updates automatically. Calculate plan for day N keeps your egg time, goals, recorded progress and saved care schedule. Within the same 24-hour period, the raising day stays the same. New days require fresh hunger, affection and condition reports; stat history is retained.</p>
-      <p><strong>If you miss a day:</strong> raising time does not pause. Queued care and elapsed-day reports catch up at the next home-stable visit, but missed feeding and hands-on actions are not performed for you. Backfill completed care and any actual actions using Action day, or update current descriptions. Unrecorded care is flagged, not silently granted. Do not force-feed extra food to make up missed days.</p>
+      <p><strong>If you miss a day:</strong> raising time does not pause. Queued care and elapsed-day reports catch up at the next home-stable visit, but missed feeding and hands-on actions are not performed for you. The estimate uses saved care recommendations for those days. Do not force-feed extra food to make up missed days.</p>
       <h4>What is a care plan?</h4>
       <p>A care plan is the daily routine you ask the stable trainer to carry out for your chocobo. You choose an activity and how many days it should run; the trainer performs it as raising days advance. Calculating a plan in this app does not queue anything in game.</p>
       <ul>

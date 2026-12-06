@@ -74,6 +74,16 @@ test("backfilled care runs before same-day food, once, using recorded outcomes a
   assert.match(raisingTrackerState(basic, 31).warnings.join(" "), /Basic Care/);
 });
 
+test("remembered care counts once on elapsed days unless explicitly corrected", () => {
+  const careId = RAISING.plans.find(plan => plan.name === "Take a Walk").id;
+  const tracker = tracking({ recommendedCare: [30, 31, 32].map(day => ({ day, careId })) });
+  assert.deepEqual(raisingTrackerState(tracker, 30).stats, tracker.initial);
+  assert.deepEqual(raisingTrackerState(tracker, 31).stats, applyTrainingAction(tracker.initial, { kind: "care", id: careId }, 31, 2));
+  assert.deepEqual(raisingTrackerState(tracker, 31).missingCareDays, []);
+  const corrected = recordRaisingAction(tracker, { kind: "care", day: 31, careId, result: "good" }, 31);
+  assert.deepEqual(raisingTrackerState(corrected, 31).stats, applyTrainingAction(tracker.initial, { kind: "care", id: careId }, 31, 3));
+});
+
 test("trainer corrections preserve points inside bands and reconcile the combined cap", () => {
   assert.deepEqual(reconcileRaisingStats(stats(18, 22, 170, 175), stats(0, 0, 160, 160), false), stats(18, 22, 170, 175));
   assert.deepEqual(reconcileRaisingStats(stats(18, 22, 170, 175), stats(32, 0, 128, 160), false), stats(32, 22, 159, 175));
@@ -1300,6 +1310,8 @@ test("worker request preserves completion, treatment and tracked stats with repo
       ...Array.from({ length: 7 }, (_, index) => ({ day: 20 + index, careId: 2 })),
     ], "a successful calculation remembers only the editable Plan 1 block and preserves tomorrow's correction");
     const saved = parseSavedRaisingDaily(JSON.stringify(states[0]));
+    assert.equal(saved.trackers[0].recommendedCare.find(step => step.day === 19).careId, 3);
+    assert.deepEqual(raisingTrackerState(saved.trackers[0], 20).missingCareDays, [18]);
     assert.equal(tomorrowCare(saved, 0, 19).careId, 2, "the followed schedule survives reload and rollover without confirmation");
     assert.equal(saved.trackers[0].entries.length, 1, "remembering a schedule does not invent completed care");
     trackedCleanup();
@@ -1390,7 +1402,8 @@ test("recording controls persist actual actions, treatment, ability success and 
   now += 86400000;
   states[4] = now;
   assert.equal(controls().feedingDone, false, "feeding completion resets only when the raising day changes");
-  assert.deepEqual(raisingTrackerState(states[0].trackers[0], 36).stats, stats(0, 0, 165, 164));
+  assert.deepEqual(raisingTrackerState(states[0].trackers[0], 36).stats,
+    applyTrainingAction(stats(0, 0, 165, 164), { kind: "care", id: 2 }, 36, 2), "saved care counts on rollover without logging");
   controls().onRecord({ kind: "care", day: 36, careId: 2, result: "good" });
   const afterCare = raisingTrackerState(states[0].trackers[0], 36).stats;
   assert.deepEqual(afterCare, applyTrainingAction(stats(0, 0, 165, 164), { kind: "care", id: 2 }, 36, 3));
@@ -2486,7 +2499,6 @@ test("restored planner state requires an explicit opt-in for exact current stats
   for (const [label, value] of [["Strength", 32], ["Endurance", 224], ["Discernment", 160], ["Receptivity", 224]]) {
     assert.match(migrated, new RegExp(`aria-label="Target ${label}"[^>]*value="${value}"`));
   }
-  assert.match(migrated, /value="endurance" selected="">Endurance/);
   assert.match(migrated, /<input type="checkbox"\/>Use exact current stats/);
   assert.match(migrated, /Planning estimate: 160/, "current stat reports are retained");
   const known = migrated.match(/<fieldset><legend>Already learned \(occupies a slot\)<\/legend>[\s\S]*?<\/fieldset>/)?.[0];

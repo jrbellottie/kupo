@@ -30,7 +30,7 @@ export default function RaisingProgressTracker({ tracker, currentDay, canRecord,
   const day = recordDay === "" ? currentDay : Number(recordDay);
   const state = tracker ? raisingTrackerState(tracker, currentDay) : undefined;
   const food = RAISING.foods.find(food => food.id === foodId);
-  const selectedCareId = selectedCare === "" ? careId ?? 0 : Number(selectedCare);
+  const selectedCareId = selectedCare === "" ? tracker?.recommendedCare?.find(step => step.day === day)?.careId ?? careId ?? 0 : Number(selectedCare);
   const submit = () => {
     if (!tracker) onStart(day);
     else if (kind === "food") onRecord({ kind, day, foodId, count: Number(count), forgottenAbility: forgottenAbility || undefined });
@@ -40,7 +40,7 @@ export default function RaisingProgressTracker({ tracker, currentDay, canRecord,
   return <section aria-label="Recorded raising progress" className="raising-panel raising-panel-progress">
     <h4>Recorded progress</h4>
     {tracker && state ? <>
-      <p>Trainer descriptions are ranges, not exact values. Edits above update this record automatically; logged actions carry the estimate forward.</p>
+      <p>Daily care follows your saved plan automatically. Only enter a care correction if the activity or result differed. Food and story attempts are counted when you record them.</p>
       <div className="raising-table-wrap"><table aria-label="Tracked current stats">
         <thead><tr>{STAT_KEYS.map(key => <th key={key}>{STAT_LABELS[key]}</th>)}</tr></thead>
         <tbody><tr>{STAT_KEYS.map(key => {
@@ -55,7 +55,10 @@ export default function RaisingProgressTracker({ tracker, currentDay, canRecord,
       </table></div>
       <p>Learned: <strong>{state.knownAbilities.join(", ") || "none recorded"}</strong>. Owning a story is not the same as learning its ability.</p>
       {state.warnings.length > 0 && <ul className="raising-small">{state.warnings.map(warning => <li key={warning}>{warning}</li>)}</ul>}
-      {state.missingCareDays.length > 0 && <p role="status" className="raising-notice">Care not recorded for days {state.missingCareDays.join(", ")}. Log completed care or update the trainer descriptions above. Scheduled care is not counted as completed.</p>}
+      {state.missingCareDays.length > 0 && <p className="raising-small">Days without a saved care plan add no estimated care gains.</p>}
+      {state.assumed.length > 0 && <details><summary>Care counted from your plan ({state.assumed.length} days)</summary>
+        <ul>{state.assumed.map(entry => <li key={entry.day}>Day {entry.day}: {raisingRecordLabel(entry)}</li>)}</ul>
+      </details>}
     </> : <p>Start from the stat descriptions or exact values entered above, after that day's care and before the actions you want to log. For earlier actions, choose an earlier starting-report day and enter the reports from then. Old calculations were not action logs and cannot recover unrecorded gains.</p>}
     <form onSubmit={event => { event.preventDefault(); submit(); }}>
       <div className="raising-controls">
@@ -66,7 +69,7 @@ export default function RaisingProgressTracker({ tracker, currentDay, canRecord,
           <label>Action completed<select style={styles.select} value={kind} onChange={event => {
             if (event.target.value === "food" || event.target.value === "story" || event.target.value === "care") setKind(event.target.value);
           }}>
-            <option value="food">Food / medicine eaten</option><option value="story">Story attempted</option><option value="care">Daily care completed</option>
+            <option value="food">Food / medicine eaten</option><option value="story">Story attempted</option><option value="care">Daily care correction</option>
           </select></label>
           {kind === "food" && <>
             <label>Item eaten<select style={styles.select} value={foodId} onChange={event => setFoodId(Number(event.target.value))}>
