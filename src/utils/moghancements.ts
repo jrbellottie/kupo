@@ -1,4 +1,5 @@
 import furnishingData from "../data/moghancements.json";
+import furnishingEras from "../data/furnishingEras.json";
 import recipesData from "../data/recipes.json";
 import { normalizeItemName } from "./itemLinks";
 
@@ -134,6 +135,18 @@ export const FURNITURE: Furniture[] = source.furniture.map(item => {
       .sort((a, b) => a.level - b.level || a.craft.localeCompare(b.craft) || a.quality.localeCompare(b.quality)),
   };
 });
+
+const toauIds = new Set(furnishingEras.ToAU);
+const wotgIds = new Set(furnishingEras.WotG);
+function makeEraCatalog(includeWotg: boolean) {
+  const furniture = FURNITURE.filter(item => toauIds.has(item.id) || (includeWotg && wotgIds.has(item.id)));
+  const ids = new Set(furniture.map(item => item.id));
+  const grants = new Set(furniture.map(item => item.moghancementId));
+  return { furniture, ids, effects: MOGHANCEMENTS.filter(effect => grants.has(effect.id)) };
+}
+const toauCatalog = makeEraCatalog(false);
+const wotgCatalog = makeEraCatalog(true);
+export const furnishingCatalog = (includeWotg: boolean) => includeWotg ? wotgCatalog : toauCatalog;
 
 export const AURA_TIERS = [
   { id: "faint", label: "Faint", minimum: 1 },

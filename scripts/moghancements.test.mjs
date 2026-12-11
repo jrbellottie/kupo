@@ -20,6 +20,7 @@ const {
   calculateFurniturePlan,
   evaluateFurnitureSetup,
   furnitureQuantityOptionsMaximum,
+  furnishingCatalog,
 } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString("base64")}`);
 
 test("pinned furnishing catalog includes complete storage, aura, and effect data", () => {
@@ -45,6 +46,22 @@ test("furniture joins to listed craft recipes and HQ results", () => {
   assert.ok(recipe.ingredients.length > 0);
   assert.ok(recipe.ingredients.every(item => item.name && item.quantity > 0));
   assert.ok(FURNITURE.some(item => item.recipes.some(item => item.quality === "HQ")));
+});
+
+test("the era catalogs include only documented furnishings and effects those furnishings grant", () => {
+  const base = furnishingCatalog(false);
+  const expanded = furnishingCatalog(true);
+  for (const id of [43, 77, 256]) assert.ok(base.ids.has(id), `Expected pre-WotG furniture ${id}`);
+  for (const id of [340, 455]) {
+    assert.ok(!base.ids.has(id));
+    assert.ok(expanded.ids.has(id));
+  }
+  for (const id of [3625, 3720]) assert.ok(!expanded.ids.has(id), `Post-WotG furniture ${id}`);
+  assert.ok(base.furniture.every(f => expanded.ids.has(f.id)));
+  for (const catalog of [base, expanded]) {
+    assert.ok(catalog.effects.every(e => catalog.furniture.some(f => f.moghancementId === e.id)));
+    assert.ok(catalog.effects.some(e => e.id === 514));
+  }
 });
 
 test("aura bands use the documented point thresholds", () => {
@@ -238,4 +255,54 @@ test("main navigation registers and renders the Mog House tab", () => {
   const shell = readFileSync("src/AppShell.tsx", "utf8");
   assert.match(shell, /id: "moghancement", label: "Moghancement"/);
   assert.match(shell, /activeTab === "moghancement"[\s\S]*?<MoghancementTab \/>/);
+});
+
+const searchBundle = buildSync({ entryPoints: ["src/utils/furnitureCombinations.ts"], bundle: true, write: false, platform: "node", format: "esm" });
+const { furnitureCombinations, furniturePairMatches, resolveFurnitureEffect } = await import(`data:text/javascript;base64,${Buffer.from(searchBundle.outputFiles[0].text).toString("base64")}`);
+
+test("base-first Wind planner ranks two Bookshelves and ten Wicker Boxes first and retains the base in every match", () => {
+  const base = FURNITURE.find(f => f.name === "Bookshelf");
+  const filler = FURNITURE.find(f => f.name === "Wicker Box");
+  const rows = furniturePairMatches(base, filler, 514, 80);
+  assert.deepEqual(rows.map(row => [row.choices.find(c => c.id === base.id)?.quantity, row.choices.find(c => c.id === filler.id)?.quantity, row.storage, row.aura]),
+    [[2, 10, 80, 20], [1, 15, 80, 30]]);
+});
+
+test("pair planner honors the 10-storage cutoff, Rare copies, and rollover even when filler alone is exact", () => {
+  const base = { ...storageFurniture, storage: 10, rare: true };
+  const filler = { ...sourceFurniture, storage: 4 };
+  assert.deepEqual(furniturePairMatches(base, filler, 512, 16).map(row => row.storage), [18]);
+  assert.throws(() => furniturePairMatches({ ...base, storage: 9 }, filler, 512, 16), /at least 10/);
+  assert.throws(() => furniturePairMatches(base, filler, 514, 16), /selected effect/);
+  const dual = { ...filler, storage: 20 };
+  assert.deepEqual(furniturePairMatches(dual, dual, 512, 80)[0].choices, [{ id: dual.id, quantity: 4 }]);
+  assert.deepEqual(furniturePairMatches(base, { ...filler, rare: true }, 512, 80), []);
+});
+
+test("Wind and 80 storage finds every exact Bookshelf/Wicker Box mix without padding", () => {
+  const books = FURNITURE.find(f => f.name === "Bookshelf");
+  const wicker = FURNITURE.find(f => f.name === "Wicker Box");
+  const rows = [...furnitureCombinations([books, wicker], 514, 80)];
+  assert.deepEqual(rows.map(row => [row.choices.find(c => c.id === books.id)?.quantity ?? 0,
+    row.choices.find(c => c.id === wicker.id)?.quantity ?? 0]).sort(), [[0, 20], [1, 15], [2, 10]]);
+  assert.ok(rows.every(row => row.storage === 80 && row.elementId === 3));
+  assert.equal(resolveFurnitureEffect([{ furniture: books, quantity: 3 }, { furniture: wicker, quantity: 12 }]).effectId, undefined);
+  assert.equal(resolveFurnitureEffect([{ furniture: books, quantity: 3 }, { furniture: wicker, quantity: 13 }]).effectId, 514);
+});
+
+test("search includes three-type setups, respects Rare, and stops at the least attainable excess", () => {
+  const catalog = [1, 2, 3].map(id => ({ ...sourceFurniture, id, rare: true, storage: 3 }));
+  const matches = [...furnitureCombinations(catalog, 512, 8)];
+  assert.equal(matches.length, 1);
+  assert.equal(matches[0].storage, 9);
+  assert.equal(matches[0].choices.length, 3);
+  assert.deepEqual([...furnitureCombinations(catalog, 512, 10)], []);
+  assert.equal([...furnitureCombinations([{ ...sourceFurniture, storage: 1 }], 512, 80)][0].choices[0].quantity, 80);
+});
+
+test("a stronger individual furnishing wins even against many copies; ties favor higher effect ID", () => {
+  const other = { ...sourceFurniture, id: -10, moghancementId: 513 };
+  for (const aura of [10, 11]) {
+    assert.equal(resolveFurnitureEffect([{ furniture: sourceFurniture, quantity: 80 }, { furniture: { ...other, aura }, quantity: 1 }]).effectId, 513);
+  }
 });

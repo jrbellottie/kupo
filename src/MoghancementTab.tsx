@@ -1,17 +1,16 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  AURA_TIERS,
-  calculateFurniturePlan,
-  evaluateFurnitureSetup,
   furnitureQuantityOptionsMaximum,
   ELEMENTS,
-  FURNITURE,
+  furnishingCatalog,
   MAX_FURNITURE_STORAGE,
   MOGHANCEMENTS,
   type Furniture,
   type PlannedFurniture,
 } from "./utils/moghancements";
 import { loadJson, saveJson } from "./utils/storage";
+import { MIN_BASE_STORAGE, resolveFurnitureEffect } from "./utils/furnitureCombinations";
+import { FurnitureMatches } from "./FurnitureMatches";
 import "./MoghancementTab.css";
 
 const ELEMENT_FILTER_ALL = "all";
@@ -19,9 +18,10 @@ const MOGHANCEMENT_UI_KEY = "kupo.moghancement.ui.v1";
 
 type MoghancementUiState = {
   effectId: number;
-  elementId: number;
-  tierId: (typeof AURA_TIERS)[number]["id"];
   storageTarget: number;
+  includeWotg: boolean;
+  baseId: number;
+  fillerId: number;
   furnitureSearch: string;
   furnitureElementFilter: string;
   craftableOnly: boolean;
@@ -30,11 +30,12 @@ type MoghancementUiState = {
 
 const DEFAULT_UI_STATE: MoghancementUiState = {
   effectId: 512,
-  elementId: 1,
-  tierId: "faint",
   storageTarget: MAX_FURNITURE_STORAGE,
+  includeWotg: false,
+  baseId: 0,
+  fillerId: 0,
   furnitureSearch: "",
-  furnitureElementFilter: "target",
+  furnitureElementFilter: ELEMENT_FILTER_ALL,
   craftableOnly: false,
   customPieces: null,
 };
@@ -42,7 +43,9 @@ const DEFAULT_UI_STATE: MoghancementUiState = {
 function restoreUiState(raw: unknown): MoghancementUiState {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return DEFAULT_UI_STATE;
   const saved = raw as Record<string, unknown>;
-  const furnitureById = new Map(FURNITURE.map(item => [item.id, item]));
+  const includeWotg = saved.includeWotg === true;
+  const catalog = furnishingCatalog(includeWotg);
+  const furnitureById = new Map(furnishingCatalog(true).furniture.map(item => [item.id, item]));
   const purposeLabels: PlannedFurniture["purpose"][] = ["Moghancement source", "Guild signboard", "Guild stall", "Aura support", "Storage support"];
   const customPieces = saved.customPieces === null
     ? null
@@ -68,15 +71,16 @@ function restoreUiState(raw: unknown): MoghancementUiState {
     })()
     : DEFAULT_UI_STATE.customPieces;
   const filter = saved.furnitureElementFilter;
-  const validFilter = filter === "target" || filter === ELEMENT_FILTER_ALL
+  const validFilter = filter === ELEMENT_FILTER_ALL
     || (typeof filter === "string" && ELEMENTS.some(item => String(item.id) === filter));
 
   return {
-    effectId: MOGHANCEMENTS.some(item => item.id === saved.effectId) ? saved.effectId as number : DEFAULT_UI_STATE.effectId,
-    elementId: ELEMENTS.some(item => item.id === saved.elementId) ? saved.elementId as number : DEFAULT_UI_STATE.elementId,
-    tierId: AURA_TIERS.some(tier => tier.id === saved.tierId) ? saved.tierId as MoghancementUiState["tierId"] : DEFAULT_UI_STATE.tierId,
+    includeWotg,
+    effectId: catalog.effects.find(item => item.id === saved.effectId)?.id ?? DEFAULT_UI_STATE.effectId,
+    baseId: catalog.furniture.find(item => item.id === saved.baseId && item.storage >= MIN_BASE_STORAGE)?.id ?? 0,
+    fillerId: catalog.furniture.find(item => item.id === saved.fillerId && item.moghancementId === saved.effectId)?.id ?? 0,
     storageTarget: typeof saved.storageTarget === "number" && Number.isFinite(saved.storageTarget)
-    ? Math.max(1, Math.min(MAX_FURNITURE_STORAGE, saved.storageTarget))
+    ? Math.max(1, Math.min(MAX_FURNITURE_STORAGE, Math.trunc(saved.storageTarget)))
     : DEFAULT_UI_STATE.storageTarget,
     furnitureSearch: typeof saved.furnitureSearch === "string" ? saved.furnitureSearch : DEFAULT_UI_STATE.furnitureSearch,
     furnitureElementFilter: validFilter ? filter as string : DEFAULT_UI_STATE.furnitureElementFilter,
@@ -101,7 +105,7 @@ function recipeIngredients(furniture: Furniture): string {
 
 export default function MoghancementTab() {
   const [ui, setUi] = useState(() => restoreUiState(loadJson<unknown>(MOGHANCEMENT_UI_KEY, null)));
-  const { effectId, elementId, tierId, storageTarget, furnitureSearch, furnitureElementFilter, craftableOnly, customPieces } = ui;
+  const { effectId, storageTarget, furnitureSearch, furnitureElementFilter, craftableOnly, customPieces } = ui;
   const updateUi = <K extends keyof MoghancementUiState>(key: K, value: MoghancementUiState[K]) => {
     setUi(current => ({ ...current, [key]: value }));
   };
@@ -117,24 +121,15 @@ export default function MoghancementTab() {
     });
   }, [ui]);
 
-  const effect = MOGHANCEMENTS.find(item => item.id === effectId) ?? MOGHANCEMENTS[0];
-  const targetTier = AURA_TIERS.find(tier => tier.id === tierId) ?? AURA_TIERS[0];
-  const selectedElement = ELEMENTS.find(item => item.id === elementId) ?? ELEMENTS[0];
-  const suggestedPlan = useMemo(
-    () => effect ? calculateFurniturePlan(effect, elementId, targetTier.minimum, storageTarget) : null,
-    [effect, elementId, storageTarget, targetTier.minimum],
-  );
-  const plan = useMemo(
-    () => customPieces !== null && effect
-      ? evaluateFurnitureSetup(customPieces, effect, elementId, targetTier.minimum, storageTarget)
-      : suggestedPlan,
-    [customPieces, effect, elementId, targetTier.minimum, storageTarget, suggestedPlan],
-  );
-  const planComplete = Boolean(plan?.targetReached && plan.storageTargetReached);
-  const quantities = new Map(plan?.pieces.map(piece => [piece.furniture.id, piece.quantity]));
+  const catalog = furnishingCatalog(ui.includeWotg);
+  const effect = catalog.effects.find(item => item.id === effectId);
+  const pieces = (customPieces ?? []).filter(piece => catalog.ids.has(piece.furniture.id));
+  const result = resolveFurnitureEffect(pieces);
+  const storage = pieces.reduce((n, p) => n + p.quantity * p.furniture.storage, 0);
+  const quantities = new Map(pieces.map(piece => [piece.furniture.id, piece.quantity]));
   const setQuantity = (furniture: Furniture, quantity: number) => {
     setUi(current => {
-      const pieces = current.customPieces ?? suggestedPlan?.pieces ?? [];
+      const pieces = current.customPieces ?? [];
       if (quantity === 0) {
         return { ...current, customPieces: pieces.filter(piece => piece.furniture.id !== furniture.id) };
       }
@@ -150,9 +145,9 @@ export default function MoghancementTab() {
     const targetEffectIds = effect?.pairedBaseId !== undefined
       ? [effect.pairedBaseId, effect.pairedMegaId]
       : [effect?.id];
-    return FURNITURE
+    return catalog.furniture
       .filter(item => furnitureElementFilter === ELEMENT_FILTER_ALL
-        || item.elementId === (furnitureElementFilter === "target" ? elementId : Number(furnitureElementFilter)))
+        || item.elementId === Number(furnitureElementFilter))
       .filter(item => !craftableOnly || item.recipes.length > 0)
       .filter(item => !query || [
         item.name,
@@ -165,7 +160,7 @@ export default function MoghancementTab() {
         const bTarget = targetEffectIds.includes(b.moghancementId) ? 1 : 0;
         return bTarget - aTarget || b.aura - a.aura || b.storage - a.storage || a.name.localeCompare(b.name);
       });
-  }, [craftableOnly, effect, elementId, furnitureElementFilter, furnitureSearch]);
+  }, [catalog, craftableOnly, effect, furnitureElementFilter, furnitureSearch]);
 
   if (!effect) return <div className="mogha-card">No furnishing effects are available in the current reference data.</div>;
 
@@ -176,8 +171,7 @@ export default function MoghancementTab() {
           <div>
             <h1 className="mogha-title">Moghancement &amp; Furniture</h1>
             <p className="mogha-intro">
-              Choose an effect, dominant aura element, aura tier, and storage target up to 80.
-              Start with a suggestion or choose furniture quantities from the catalog.
+              Choose your final Moghancement and storage target, then pick the furnishings to use.
             </p>
           </div>
         </div>
@@ -185,20 +179,11 @@ export default function MoghancementTab() {
         <div className="mogha-controls">
           <label className="mogha-field">
             <span>Moghancement</span>
-            <select value={effectId} onChange={event => updateUi("effectId", Number(event.target.value))}>
-              {MOGHANCEMENTS.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
-            </select>
-          </label>
-          <label className="mogha-field">
-            <span>Dominant aura element</span>
-            <select value={elementId} onChange={event => updateUi("elementId", Number(event.target.value))}>
-              {ELEMENTS.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-            </select>
-          </label>
-          <label className="mogha-field">
-            <span>Target aura tier</span>
-            <select value={tierId} onChange={event => updateUi("tierId", event.target.value as typeof tierId)}>
-              {AURA_TIERS.map(tier => <option key={tier.id} value={tier.id}>{tier.label} · {tier.minimum}+ points</option>)}
+            <select value={effectId} onChange={event => {
+              const next = Number(event.target.value);
+              setUi(current => ({ ...current, effectId: next, fillerId: 0 }));
+            }}>
+              {catalog.effects.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
             </select>
           </label>
           <label className="mogha-field mogha-count-field">
@@ -208,54 +193,58 @@ export default function MoghancementTab() {
               min={1}
               max={MAX_FURNITURE_STORAGE}
               value={storageTarget}
-              onChange={event => updateUi("storageTarget", Math.max(1, Math.min(MAX_FURNITURE_STORAGE, Number(event.target.value) || 1)))}
+              onChange={event => updateUi("storageTarget", Math.max(1, Math.min(MAX_FURNITURE_STORAGE, Math.trunc(Number(event.target.value)) || 1)))}
             />
           </label>
         </div>
 
+        <label className="mogha-check">
+          <input type="checkbox" checked={ui.includeWotg} onChange={event => {
+            const includeWotg = event.target.checked;
+            const next = furnishingCatalog(includeWotg);
+            setUi(current => ({ ...current, includeWotg,
+              effectId: next.effects.some(item => item.id === current.effectId) ? current.effectId : DEFAULT_UI_STATE.effectId,
+              baseId: next.ids.has(current.baseId) ? current.baseId : 0,
+              fillerId: next.ids.has(current.fillerId) ? current.fillerId : 0,
+            }));
+          }} /> Include Wings of the Goddess furnishings
+        </label>
         <div className="mogha-effect-description">
           <strong>{effect.label}</strong>
           {effect.description && <span>{effect.description}</span>}
           {effect.pairedBaseId !== undefined && (
-            <span>This Moglification requires the matching guild signboard and stall; the suggested setup includes that pair when the furnishings are listed.</span>
+            <span>No furnishing directly grants this key item in the listed data. A signboard and stall are not counted as a match for a different key item.</span>
           )}
         </div>
       </div>
 
+      <FurnitureMatches furniture={catalog.furniture} effectId={effectId} target={storageTarget} baseId={ui.baseId} fillerId={ui.fillerId}
+        onBase={id => updateUi("baseId", id)} onFiller={id => updateUi("fillerId", id)} onUse={selection => updateUi("customPieces", selection)} />
+
       <section className="mogha-card">
         <div className="mogha-section-heading">
           <div>
-            <h2>{customPieces === null ? "Suggested setup" : "Your setup"}</h2>
-            <p>Repeat furniture for aura, add storage, and keep your Moghancement source. Quantity 0 removes an item; totals update as you edit.</p>
+            <h2>Your setup</h2>
+            {customPieces && pieces.length < customPieces.length && <p>Wings of the Goddess furnishings in your saved setup are hidden and do not count toward totals.</p>}
+            <p>Use a matching combination or choose quantities from the catalog. Quantity 0 removes an item.</p>
             <div className="mogha-setup-actions">
-              <button type="button" onClick={() => updateUi("customPieces", null)} disabled={customPieces === null || !suggestedPlan}>Use suggested setup</button>
               <button type="button" onClick={() => updateUi("customPieces", [])}>Clear setup</button>
             </div>
           </div>
-          {plan && <div className="mogha-summary">
-            <span><strong>{plan.totalAura}</strong> {selectedElement.name} aura · {plan.totalAura >= targetTier.minimum ? `${targetTier.label} aura target met` : `${targetTier.minimum}+ aura target not met`}</span>
-            <span><strong>+{plan.effectiveStorage}/{MAX_FURNITURE_STORAGE}</strong> effective storage · {plan.storageTargetReached ? `${storageTarget} target met` : `${storageTarget} target not met`}</span>
-            <span>{plan.totalStorage} raw storage · {plan.totalPieces} pieces{plan.totalStorage > MAX_FURNITURE_STORAGE ? ` · ${plan.totalStorage - MAX_FURNITURE_STORAGE} above cap unused` : ""}</span>
-          </div>}
+          <div className="mogha-summary">
+            <span><strong>{Math.min(MAX_FURNITURE_STORAGE, storage)}</strong> effective storage · {storage} raw</span>
+            <span>{result.ranked.map(([id, aura]) => `${ELEMENTS.find(e => e.id === id)?.name} ${aura}`).join(" · ")}</span>
+          </div>
         </div>
-        {plan ? <>
-          <div role="status" className={`mogha-status ${planComplete ? "mogha-status-good" : "mogha-status-warn"}`}>
-            {plan.targetReached
-              ? `${effect.label} is represented by this setup, with ${plan.totalAura} ${selectedElement.name} aura. `
-              : "This setup does not meet the selected Moghancement and aura target. "}
-            {!plan.effectPresent && <span>Add the matching Moghancement source{effect.pairedBaseId !== undefined ? " (both guild signboard and stall)" : " for the selected element"}. </span>}
-            {plan.effectPresent && !plan.effectDominant && <span>Another furnishing has higher or tied individual aura for the selected element and a competing effect. Repeating a source adds elemental aura, not individual effect priority. </span>}
-            {!plan.elementDominant && <span>{selectedElement.name} must exceed the strongest other element ({plan.otherElementAura} aura). </span>}
-            {plan.totalAura < targetTier.minimum && <span>Add {targetTier.minimum - plan.totalAura} more {selectedElement.name} aura to reach {targetTier.label}. </span>}
-            {plan.storageTargetReached ? `The ${storageTarget}-point storage target is reached. ` : `Storage is ${plan.effectiveStorage}; the target is ${storageTarget}. `}
+        {pieces.length > 0 ? <>
+          <div role="status" className={`mogha-status ${result.effectId === effectId && storage >= storageTarget ? "mogha-status-good" : "mogha-status-warn"}`}>
+            Result: {MOGHANCEMENTS.find(e => e.id === result.effectId)?.label ?? "No Moghancement"}.
+            {" "}{result.effectId === effectId ? "Selected effect reached." : "Selected effect not reached."}
+            {" "}{storage >= storageTarget ? "Storage target reached." : `${storageTarget - storage} more storage needed.`}
           </div>
-          {plan.pieces.length > 0
-            ? <FurnitureTable rows={plan.pieces.map(piece => piece.furniture)} purposes={plan.pieces.map(piece => piece.purpose)} quantities={quantities} onQuantityChange={setQuantity} showTotals />
-            : <div className="mogha-empty">Choose quantities from the catalog below to build your setup.</div>}
+          <FurnitureTable rows={pieces.map(piece => piece.furniture)} quantities={quantities} onQuantityChange={setQuantity} showTotals />
         </> : (
-          <div className="mogha-empty">
-              No listed furniture source matches {effect.label} with {selectedElement.name} aura. Choose an element with a matching source furnishing.
-          </div>
+          <div className="mogha-empty">No furniture selected.</div>
         )}
       </section>
 
@@ -263,13 +252,12 @@ export default function MoghancementTab() {
         <div className="mogha-section-heading">
           <div>
             <h2>Furniture catalog</h2>
-            <p>{furnitureRows.length} of {FURNITURE.length} furnishings · filter by aura element, effect, recipe, or ingredient.</p>
+            <p>{furnitureRows.length} of {catalog.furniture.length} furnishings · filter by aura element, effect, recipe, or ingredient.</p>
           </div>
           <div className="mogha-catalog-controls">
             <label className="mogha-field">
               <span>Element</span>
               <select value={furnitureElementFilter} onChange={event => updateUi("furnitureElementFilter", event.target.value)}>
-                <option value="target">Selected aura element ({selectedElement.name})</option>
                 <option value={ELEMENT_FILTER_ALL}>All elements</option>
                 {ELEMENTS.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
               </select>
@@ -288,7 +276,9 @@ export default function MoghancementTab() {
       </section>
 
       <p className="mogha-footnote">
-        Furniture storage is capped at 80 spaces; extra storage points do not add capacity. Aura tiers are Faint (1–50), Powerful (51–100), and Overwhelming (101+). Furniture copies add aura and storage; Rare furnishings are limited to one. Quantity dropdowns expand as needed. Custom choices stay in place when targets change; use the suggested setup to replace them. Room slots and unselected furniture are not modeled. Storage, aura, item flags, and effect names come from the pinned furnishing data; recipe availability comes from the recipe reference list. Live server layouts and effects may differ. Aura tiers do not specify an exact synthesis material-loss percentage.
+        Only installed first-floor furniture counts. The highest total aura wins; tied elements give no effect.
+        Within the winning element, the strongest individual furnishing sets the effect (ties favor the higher effect ID).
+        Rare items count once, and storage caps at 80. The planner checks aura and storage, not room layout.
       </p>
     </div>
   );
