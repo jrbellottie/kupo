@@ -60,7 +60,7 @@ Look ahead at estimated weather and elemental-ore opportunities, and set reminde
 Find Mog House gardening recipes by harvest item, pot, seed, or crystal, with yields and growth estimates from a pinned reference ruleset. Set one rolling timer per planting for feeding windows and harvest readiness, with optional actual feeding records to refine later estimates.
 
 ### 🪑 Moghancement
-Pair a high-storage furnishing with one that grants your chosen Moghancement. The planner uses Treasures of Aht Urhgan and earlier furniture by default, with an option to include Wings of the Goddess.
+Plan furniture for your chosen Moghancement and storage target, including garden pots and their support table. The planner uses Treasures of Aht Urhgan and earlier furniture by default, with an option to include Wings of the Goddess.
 
 ### HELM
 Find mining, harvesting, excavation, and logging opportunities, with gathering maps and information about rewards and equipment.

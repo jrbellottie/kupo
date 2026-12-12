@@ -90,6 +90,23 @@
   color: #eaeaea;
 }
 
+.mogha-garden {
+  margin-top: 12px;
+  border: 1px solid #333;
+  border-radius: 8px;
+  padding: 10px;
+}
+
+.mogha-garden .mogha-controls {
+  margin-top: 8px;
+}
+
+.mogha-garden > p {
+  margin: 8px 0 0;
+  color: #aaa;
+  font-size: 12px;
+}
+
 .mogha-summary {
   display: grid;
   gap: 4px;

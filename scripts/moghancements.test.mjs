@@ -279,6 +279,21 @@ test("pair planner honors the 10-storage cutoff, Rare copies, and rollover even 
   assert.deepEqual(furniturePairMatches(base, { ...filler, rare: true }, 512, 80), []);
 });
 
+test("pair planner includes fixed garden pots and table storage and aura", () => {
+  const base = { ...storageFurniture, id: -20, storage: 10 };
+  const filler = { ...sourceFurniture, id: -21, storage: 5 };
+  const gardenPot = { ...sourceFurniture, id: -22, name: "Earthen Flowerpot", storage: 1, aura: 2 };
+  const gardenTable = { ...sourceFurniture, id: -23, name: "Maple Table", storage: 1, aura: 8 };
+  const rows = furniturePairMatches(base, filler, 512, 16, [
+    { furniture: gardenPot, quantity: 10 },
+    { furniture: gardenTable, quantity: 1 },
+  ]);
+  assert.ok(rows.length > 0);
+  assert.ok(rows.every(row => row.storage >= 16));
+  assert.ok(rows.every(row => row.aura >= gardenPot.aura * 10 + gardenTable.aura + filler.aura));
+  assert.equal(rows[0].storage, 26);
+});
+
 test("Wind and 80 storage finds every exact Bookshelf/Wicker Box mix without padding", () => {
   const books = FURNITURE.find(f => f.name === "Bookshelf");
   const wicker = FURNITURE.find(f => f.name === "Wicker Box");

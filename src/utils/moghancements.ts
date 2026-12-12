@@ -55,7 +55,7 @@ export type Moghancement = EffectData;
 export type PlannedFurniture = {
   furniture: Furniture;
   quantity: number;
-  purpose?: "Moghancement source" | "Guild signboard" | "Guild stall" | "Aura support" | "Storage support";
+  purpose?: "Moghancement source" | "Guild signboard" | "Guild stall" | "Aura support" | "Storage support" | "Garden pot" | "Garden table";
 };
 
 export type FurniturePlan = {

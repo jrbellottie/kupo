@@ -26,6 +26,10 @@ type MoghancementUiState = {
   furnitureElementFilter: string;
   craftableOnly: boolean;
   customPieces: PlannedFurniture[] | null;
+  gardenEnabled: boolean;
+  gardenPotId: number;
+  gardenPotQuantity: number;
+  gardenTableId: number;
 };
 
 const DEFAULT_UI_STATE: MoghancementUiState = {
@@ -38,6 +42,10 @@ const DEFAULT_UI_STATE: MoghancementUiState = {
   furnitureElementFilter: ELEMENT_FILTER_ALL,
   craftableOnly: false,
   customPieces: null,
+  gardenEnabled: false,
+  gardenPotId: 218,
+  gardenPotQuantity: 10,
+  gardenTableId: 23,
 };
 
 function restoreUiState(raw: unknown): MoghancementUiState {
@@ -46,7 +54,7 @@ function restoreUiState(raw: unknown): MoghancementUiState {
   const includeWotg = saved.includeWotg === true;
   const catalog = furnishingCatalog(includeWotg);
   const furnitureById = new Map(furnishingCatalog(true).furniture.map(item => [item.id, item]));
-  const purposeLabels: PlannedFurniture["purpose"][] = ["Moghancement source", "Guild signboard", "Guild stall", "Aura support", "Storage support"];
+  const purposeLabels: PlannedFurniture["purpose"][] = ["Moghancement source", "Guild signboard", "Guild stall", "Aura support", "Storage support", "Garden pot", "Garden table"];
   const customPieces = saved.customPieces === null
     ? null
     : Array.isArray(saved.customPieces)
@@ -73,6 +81,7 @@ function restoreUiState(raw: unknown): MoghancementUiState {
   const filter = saved.furnitureElementFilter;
   const validFilter = filter === ELEMENT_FILTER_ALL
     || (typeof filter === "string" && ELEMENTS.some(item => String(item.id) === filter));
+  const fullCatalog = furnishingCatalog(true).furniture;
 
   return {
     includeWotg,
@@ -86,6 +95,13 @@ function restoreUiState(raw: unknown): MoghancementUiState {
     furnitureElementFilter: validFilter ? filter as string : DEFAULT_UI_STATE.furnitureElementFilter,
     craftableOnly: typeof saved.craftableOnly === "boolean" ? saved.craftableOnly : DEFAULT_UI_STATE.craftableOnly,
     customPieces,
+    gardenEnabled: typeof saved.gardenEnabled === "boolean" ? saved.gardenEnabled : DEFAULT_UI_STATE.gardenEnabled,
+    gardenPotId: fullCatalog.some(item => item.id === saved.gardenPotId && /flowerpot/i.test(item.name))
+      ? saved.gardenPotId as number : DEFAULT_UI_STATE.gardenPotId,
+    gardenPotQuantity: typeof saved.gardenPotQuantity === "number" && Number.isFinite(saved.gardenPotQuantity)
+      ? Math.max(0, Math.min(10, Math.trunc(saved.gardenPotQuantity))) : DEFAULT_UI_STATE.gardenPotQuantity,
+    gardenTableId: saved.gardenTableId === 0 || fullCatalog.some(item => item.id === saved.gardenTableId && /table/i.test(item.name))
+      ? saved.gardenTableId as number : DEFAULT_UI_STATE.gardenTableId,
   };
 }
 
@@ -123,20 +139,42 @@ export default function MoghancementTab() {
 
   const catalog = furnishingCatalog(ui.includeWotg);
   const effect = catalog.effects.find(item => item.id === effectId);
-  const pieces = (customPieces ?? []).filter(piece => catalog.ids.has(piece.furniture.id));
+  const potOptions = catalog.furniture.filter(item => /flowerpot/i.test(item.name));
+  const tableOptions = catalog.furniture.filter(item => /table/i.test(item.name));
+  const gardenPot = potOptions.find(item => item.id === ui.gardenPotId);
+  const gardenTable = tableOptions.find(item => item.id === ui.gardenTableId);
+  const gardenPieces: PlannedFurniture[] = ui.gardenEnabled ? [
+    ...(gardenPot && ui.gardenPotQuantity > 0
+      ? [{ furniture: gardenPot, quantity: ui.gardenPotQuantity, purpose: "Garden pot" as const }]
+      : []),
+    ...(gardenTable ? [{ furniture: gardenTable, quantity: 1, purpose: "Garden table" as const }] : []),
+  ] : [];
+  const selectedPieces = (customPieces ?? []).filter(piece => catalog.ids.has(piece.furniture.id));
+  const piecesById = new Map<number, PlannedFurniture>();
+  for (const piece of [...gardenPieces, ...selectedPieces]) {
+    const existing = piecesById.get(piece.furniture.id);
+    piecesById.set(piece.furniture.id, {
+      furniture: piece.furniture,
+      quantity: (existing?.quantity ?? 0) + piece.quantity,
+      ...(existing?.purpose || !piece.purpose ? {} : { purpose: piece.purpose }),
+    });
+  }
+  const pieces = [...piecesById.values()];
   const result = resolveFurnitureEffect(pieces);
   const storage = pieces.reduce((n, p) => n + p.quantity * p.furniture.storage, 0);
   const quantities = new Map(pieces.map(piece => [piece.furniture.id, piece.quantity]));
   const setQuantity = (furniture: Furniture, quantity: number) => {
+    const gardenQuantity = gardenPieces.find(piece => piece.furniture.id === furniture.id)?.quantity ?? 0;
+    const customQuantity = Math.max(0, quantity - gardenQuantity);
     setUi(current => {
       const pieces = current.customPieces ?? [];
-      if (quantity === 0) {
+      if (customQuantity === 0) {
         return { ...current, customPieces: pieces.filter(piece => piece.furniture.id !== furniture.id) };
       }
       if (pieces.some(piece => piece.furniture.id === furniture.id)) {
-        return { ...current, customPieces: pieces.map(piece => piece.furniture.id === furniture.id ? { ...piece, quantity } : piece) };
+        return { ...current, customPieces: pieces.map(piece => piece.furniture.id === furniture.id ? { ...piece, quantity: customQuantity } : piece) };
       }
-      return { ...current, customPieces: [...pieces, { furniture, quantity }] };
+      return { ...current, customPieces: [...pieces, { furniture, quantity: customQuantity }] };
     });
   };
 
@@ -206,9 +244,40 @@ export default function MoghancementTab() {
               effectId: next.effects.some(item => item.id === current.effectId) ? current.effectId : DEFAULT_UI_STATE.effectId,
               baseId: next.ids.has(current.baseId) ? current.baseId : 0,
               fillerId: next.ids.has(current.fillerId) ? current.fillerId : 0,
+              gardenPotId: next.furniture.some(item => item.id === current.gardenPotId && /flowerpot/i.test(item.name))
+                ? current.gardenPotId : DEFAULT_UI_STATE.gardenPotId,
+              gardenTableId: next.furniture.some(item => item.id === current.gardenTableId && /table/i.test(item.name))
+                ? current.gardenTableId : DEFAULT_UI_STATE.gardenTableId,
             }));
           }} /> Include Wings of the Goddess furnishings
         </label>
+        <section className="mogha-garden">
+          <label className="mogha-check">
+            <input type="checkbox" checked={ui.gardenEnabled} onChange={event => updateUi("gardenEnabled", event.target.checked)} />
+            I have a garden
+          </label>
+          <div className="mogha-controls">
+            <label className="mogha-field">
+              <span>Garden pot</span>
+              <select value={gardenPot?.id ?? 0} disabled={!ui.gardenEnabled} onChange={event => updateUi("gardenPotId", Number(event.target.value))}>
+                {potOptions.map(option => <option key={option.id} value={option.id}>{option.name} · {option.storage} storage · {option.aura} {option.element}</option>)}
+              </select>
+            </label>
+            <label className="mogha-field mogha-count-field">
+              <span>Pot quantity (max 10)</span>
+              <input type="number" min={0} max={10} value={ui.gardenPotQuantity} disabled={!ui.gardenEnabled}
+                onChange={event => updateUi("gardenPotQuantity", Math.max(0, Math.min(10, Math.trunc(Number(event.target.value)) || 0)))} />
+            </label>
+            <label className="mogha-field">
+              <span>Support table (optional)</span>
+              <select value={gardenTable?.id ?? 0} disabled={!ui.gardenEnabled} onChange={event => updateUi("gardenTableId", Number(event.target.value))}>
+                <option value={0}>No table</option>
+                {tableOptions.map(option => <option key={option.id} value={option.id}>{option.name} · {option.storage} storage · {option.aura} {option.element}</option>)}
+              </select>
+            </label>
+          </div>
+          <p>Garden pots and the selected table count toward storage and aura totals.</p>
+        </section>
         <div className="mogha-effect-description">
           <strong>{effect.label}</strong>
           {effect.description && <span>{effect.description}</span>}
@@ -218,17 +287,21 @@ export default function MoghancementTab() {
         </div>
       </div>
 
-      <FurnitureMatches furniture={catalog.furniture} effectId={effectId} target={storageTarget} baseId={ui.baseId} fillerId={ui.fillerId}
-        onBase={id => updateUi("baseId", id)} onFiller={id => updateUi("fillerId", id)} onUse={selection => updateUi("customPieces", selection)} />
+      <FurnitureMatches furniture={catalog.furniture} effectId={effectId} target={storageTarget} baseId={ui.baseId} fillerId={ui.fillerId} fixedPieces={gardenPieces}
+        onBase={id => updateUi("baseId", id)} onFiller={id => updateUi("fillerId", id)} onUse={selection => updateUi("customPieces",
+          selection.map(({ furniture, quantity }) => ({
+            furniture,
+            quantity: quantity - (gardenPieces.find(piece => piece.furniture.id === furniture.id)?.quantity ?? 0),
+          })).filter(piece => piece.quantity > 0))} />
 
       <section className="mogha-card">
         <div className="mogha-section-heading">
           <div>
             <h2>Your setup</h2>
             {customPieces && pieces.length < customPieces.length && <p>Wings of the Goddess furnishings in your saved setup are hidden and do not count toward totals.</p>}
-            <p>Use a matching combination or choose quantities from the catalog. Quantity 0 removes an item.</p>
+            <p>Use a matching combination or choose quantities from the catalog. Garden furnishings are managed above.</p>
             <div className="mogha-setup-actions">
-              <button type="button" onClick={() => updateUi("customPieces", [])}>Clear setup</button>
+              <button type="button" onClick={() => setUi(current => ({ ...current, customPieces: [], gardenEnabled: false }))}>Clear setup</button>
             </div>
           </div>
           <div className="mogha-summary">
